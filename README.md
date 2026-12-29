@@ -192,26 +192,10 @@ hits, and anything that reads those lines (fail2ban, statistics) stops seeing th
 that has `access_log off;` needs the line instead of it, because `off` cancels every
 `access_log` of its level.
 
-#### Failed SSH logins
-
-`nginx-honeypot-report-ssh.timer` reports failed SSH logins to the same server, with the same
-two config files. It reads new `sshd` entries from the journal every minute and sends one total
-per address and UTC day:
-
-```json
-{"kind":"ssh","client":"203.0.113.7","day":"2026-12-31","failures":17}
-```
-
-- A failure is a failed authentication attempt, or a connection `sshd` turned away without one
-  (unknown or disallowed user).
-- The address is taken from the fixed end of the log line, so a crafted user name cannot point
-  at someone else.
-- An address with an accepted login in the last 30 days is never reported, by either reporter.
-  The first run learns those addresses from `/var/log/secure*`.
-
-```bash
-systemctl enable --now nginx-honeypot-report-ssh.timer
-```
+To exclude client addresses from web reports, set `HONEYPOT_REPORT_SKIP` in
+`report.env` to the path of a local file. Put one exact address per line in
+the same format as the event log. The reporter reads the first field of each
+line. If the configured file is unavailable, it keeps its offset and retries.
 
 ## Contributions
 

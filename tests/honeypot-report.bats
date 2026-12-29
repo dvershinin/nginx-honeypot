@@ -116,7 +116,8 @@ run_report() { run "$ROOT/sbin/honeypot-report.sh"; }
 }
 
 @test "events of an address in the skip list are dropped, and the rest still goes" {
-    echo '203.0.113.7 20818' > "$W/ssh-accepted"
+    echo '203.0.113.7 20818' > "$W/excluded"
+    echo "HONEYPOT_REPORT_SKIP=$W/excluded" >> "$W/conf/report.env"
     {
         printf '{"time":"t","client":"203.0.113.7","peer":"203.0.113.7","uri":"/.env"}\n'
         printf '{"time":"t","client":"203.0.113.77","peer":"203.0.113.77","uri":"/.env"}\n'
@@ -132,7 +133,8 @@ run_report() { run "$ROOT/sbin/honeypot-report.sh"; }
 }
 
 @test "a batch with only skipped addresses is not sent, and is not read again" {
-    echo '203.0.113.7 20818' > "$W/ssh-accepted"
+    echo '203.0.113.7 20818' > "$W/excluded"
+    echo "HONEYPOT_REPORT_SKIP=$W/excluded" >> "$W/conf/report.env"
     printf '{"time":"t","client":"203.0.113.7","peer":"203.0.113.7","uri":"/.env"}\n' > "$HONEYPOT_EVENT_LOG"
     run_report
     [ "$status" -eq 0 ]
@@ -141,4 +143,16 @@ run_report() { run "$ROOT/sbin/honeypot-report.sh"; }
     run_report
     [ "$(wc -l < "$W/received")" -eq 1 ]
     grep -q '198.51.100.9' "$W/received"
+}
+
+@test "unavailable configured exclusions preserve unsent events" {
+    echo "HONEYPOT_REPORT_SKIP=$W/excluded" >> "$W/conf/report.env"
+    echo '{"client":"203.0.113.7","peer":"203.0.113.7"}' > "$HONEYPOT_EVENT_LOG"
+    run_report
+    [ "$status" -ne 0 ]
+    [ ! -e "$W/argv" ]
+    touch "$W/excluded"
+    run_report
+    [ "$status" -eq 0 ]
+    cmp "$HONEYPOT_EVENT_LOG" "$W/received"
 }

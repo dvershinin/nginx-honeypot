@@ -8,18 +8,21 @@
 #   /etc/nginx/honeypot/report.env   REPORT_URL=https://...
 #   /etc/nginx/honeypot/report.curl  header = "Authorization: Bearer <token>"
 #
-# Events of an address in the skip list are dropped. honeypot-report-ssh.sh
-# keeps it: every address with an accepted SSH login here, which is an operator.
+# Optional HONEYPOT_REPORT_SKIP lists client addresses to omit from web reports.
 set -euo pipefail
 
 CONF_DIR=${HONEYPOT_REPORT_CONF_DIR:-/etc/nginx/honeypot}
 LOG=${HONEYPOT_EVENT_LOG:-/var/log/nginx/honeypot-events.log}
 STATE=${HONEYPOT_REPORT_STATE:-/var/lib/nginx-honeypot/report.state}
-SKIP=${HONEYPOT_REPORT_SKIP:-$(dirname "$STATE")/ssh-accepted}
 MAX_BYTES=${HONEYPOT_REPORT_MAX_BYTES:-262144}
 
 # shellcheck source=/dev/null
 . "$CONF_DIR/report.env"
+SKIP=${HONEYPOT_REPORT_SKIP:-}
+if [ -n "$SKIP" ] && { [ ! -f "$SKIP" ] || [ ! -r "$SKIP" ]; }; then
+    echo "Cannot read configured web report exclusions" >&2
+    exit 1
+fi
 
 state_inode=0
 state_offset=0
@@ -58,8 +61,8 @@ send_batch() {
     send=$batch
     if [ -s "$SKIP" ]; then
         # nginx escapes quotes inside values, so only the client field can match
-        awk '{ print "\"client\":\"" $1 "\"," }' "$SKIP" > "$batch.skip"
-        grep -v -F -f "$batch.skip" "$batch" > "$batch.send" || true
+        awk '{ print "\"client\":\"" $1 "\"," }' "$SKIP" > "$batch.skip" || return 1
+        grep -v -F -f "$batch.skip" "$batch" > "$batch.send" || [ "$?" -eq 1 ] || return 1
         send=$batch.send
     fi
     if [ -s "$send" ]; then

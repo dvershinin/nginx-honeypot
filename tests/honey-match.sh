@@ -8,7 +8,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'nginx -p "$work" -c nginx.conf -s stop 2>/dev/null || true; rm -rf "$work"' EXIT
 mkdir -p "$work/logs"
-cp -r "$root/honeypot" "$work/honeypot"
+cp -R "$root/honeypot" "$work/honeypot"
 cat > "$work/nginx.conf" <<CONF
 pid $work/nginx.pid;
 error_log $work/logs/error.log;

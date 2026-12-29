@@ -8,7 +8,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'nginx -p "$work" -c nginx.conf -s stop 2>/dev/null || true; rm -rf "$work"' EXIT
 mkdir -p "$work/logs"
-cp -r "$root/honeypot" "$work/honeypot"
+cp -R "$root/honeypot" "$work/honeypot"
 # Module-free stand-in for server-ban-nftset-network.conf: same log directive
 # and format, with the nftset_autoadd line swapped for its status response.
 grep -q 'access_log /var/log/nginx/honeypot-events.log honeypot_event;' \
