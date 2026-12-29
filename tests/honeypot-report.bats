@@ -103,3 +103,42 @@ run_report() { run "$ROOT/sbin/honeypot-report.sh"; }
     [ "$status" -ne 0 ]
     grep -q -- '--config' "$W/argv"
 }
+
+@test "rotation under a dated name is drained as well" {
+    printf '{"a":1}\n' > "$HONEYPOT_EVENT_LOG"
+    run_report
+    printf '{"a":2}\n' >> "$HONEYPOT_EVENT_LOG"
+    mv "$HONEYPOT_EVENT_LOG" "$HONEYPOT_EVENT_LOG-20261231"
+    printf '{"a":3}\n' > "$HONEYPOT_EVENT_LOG"
+    run_report
+    [ "$status" -eq 0 ]
+    [ "$(cat "$W/received")" = $'{"a":1}\n{"a":2}\n{"a":3}' ]
+}
+
+@test "events of an address in the skip list are dropped, and the rest still goes" {
+    echo '203.0.113.7 20818' > "$W/ssh-accepted"
+    {
+        printf '{"time":"t","client":"203.0.113.7","peer":"203.0.113.7","uri":"/.env"}\n'
+        printf '{"time":"t","client":"203.0.113.77","peer":"203.0.113.77","uri":"/.env"}\n'
+        printf '{"time":"t","client":"198.51.100.9","peer":"198.51.100.9","ua":"\\"client\\":\\"203.0.113.7\\","}\n'
+    } > "$HONEYPOT_EVENT_LOG"
+    run_report
+    [ "$status" -eq 0 ]
+    [ "$(wc -l < "$W/received")" -eq 2 ]
+    run grep -c '"client":"203.0.113.7",' "$W/received"
+    [ "$output" = 0 ]
+    run_report
+    [ "$(wc -l < "$W/received")" -eq 2 ]
+}
+
+@test "a batch with only skipped addresses is not sent, and is not read again" {
+    echo '203.0.113.7 20818' > "$W/ssh-accepted"
+    printf '{"time":"t","client":"203.0.113.7","peer":"203.0.113.7","uri":"/.env"}\n' > "$HONEYPOT_EVENT_LOG"
+    run_report
+    [ "$status" -eq 0 ]
+    [ ! -e "$W/argv" ]
+    printf '{"time":"t","client":"198.51.100.9","peer":"198.51.100.9","uri":"/.env"}\n' >> "$HONEYPOT_EVENT_LOG"
+    run_report
+    [ "$(wc -l < "$W/received")" -eq 1 ]
+    grep -q '198.51.100.9' "$W/received"
+}

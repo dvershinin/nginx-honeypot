@@ -172,6 +172,47 @@ install -m 0600 /dev/null /etc/nginx/honeypot/report.curl  # header = "Authoriza
 systemctl enable --now nginx-honeypot-report.timer
 ```
 
+The reporter only needs the event log, not the module. A server that bans through fcgiwrap can
+report too. Mark the requests the trap handler answered, and log those at server level, next to
+the server's own `access_log`:
+
+```nginx
+# http {}
+include honeypot/log-format-network.conf;
+map $upstream_addr $honeypot_hit {
+    default 0;
+    "~unix:/run/fcgiwrap/fcgiwrap-nginx\.sock$" 1;
+}
+# server {}
+access_log /var/log/nginx/honeypot-events.log honeypot_event if=$honeypot_hit;
+```
+
+Keep it out of the trap location: an `access_log` there replaces the server's own log for trap
+hits, and anything that reads those lines (fail2ban, statistics) stops seeing them. A server
+that has `access_log off;` needs the line instead of it, because `off` cancels every
+`access_log` of its level.
+
+#### Failed SSH logins
+
+`nginx-honeypot-report-ssh.timer` reports failed SSH logins to the same server, with the same
+two config files. It reads new `sshd` entries from the journal every minute and sends one total
+per address and UTC day:
+
+```json
+{"kind":"ssh","client":"203.0.113.7","day":"2026-12-31","failures":17}
+```
+
+- A failure is a failed authentication attempt, or a connection `sshd` turned away without one
+  (unknown or disallowed user).
+- The address is taken from the fixed end of the log line, so a crafted user name cannot point
+  at someone else.
+- An address with an accepted login in the last 30 days is never reported, by either reporter.
+  The first run learns those addresses from `/var/log/secure*`.
+
+```bash
+systemctl enable --now nginx-honeypot-report-ssh.timer
+```
+
 ## Contributions
 
 Contributions are welcome! Please open an issue or submit a pull request with your improvements.

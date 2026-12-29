@@ -22,6 +22,7 @@ jobs:
             libexec/block-ip.cgi \
             tests/honey-match.sh \
             sbin/honeypot-report.sh \
+            sbin/honeypot-report-ssh.sh \
             tests/honey-event.sh
 
   honey-match:
@@ -38,13 +39,14 @@ jobs:
       - run: bash tests/honey-event.sh
 
   report:
-    # Reporter batching, offsets, rotation and outage handling against stub curl.
+    # Both reporters against a stub curl and a stub journalctl: batching,
+    # offsets, rotation, outages, and whose address a failed SSH login is.
     name: report
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y bats
-      - run: bats tests/honeypot-report.bats
+      - run: bats tests/honeypot-report.bats tests/honeypot-report-ssh.bats
 
   ban-roundtrip:
     # Exercise block-ip.sh end-to-end against a real firewalld instance on

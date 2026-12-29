@@ -7,11 +7,15 @@
 # on argv, where any local user could read it from the process table):
 #   /etc/nginx/honeypot/report.env   REPORT_URL=https://...
 #   /etc/nginx/honeypot/report.curl  header = "Authorization: Bearer <token>"
+#
+# Events of an address in the skip list are dropped. honeypot-report-ssh.sh
+# keeps it: every address with an accepted SSH login here, which is an operator.
 set -euo pipefail
 
 CONF_DIR=${HONEYPOT_REPORT_CONF_DIR:-/etc/nginx/honeypot}
 LOG=${HONEYPOT_EVENT_LOG:-/var/log/nginx/honeypot-events.log}
 STATE=${HONEYPOT_REPORT_STATE:-/var/lib/nginx-honeypot/report.state}
+SKIP=${HONEYPOT_REPORT_SKIP:-$(dirname "$STATE")/ssh-accepted}
 MAX_BYTES=${HONEYPOT_REPORT_MAX_BYTES:-262144}
 
 # shellcheck source=/dev/null
@@ -32,10 +36,10 @@ save_state() {
 # of bytes the server accepted; a trailing partial line waits for the next run.
 # Failures must return explicitly: errexit does not apply inside $(send_batch).
 send_batch() {
-    local file=$1 offset=$2 batch size
+    local file=$1 offset=$2 batch size send
     batch=$(mktemp)
     # shellcheck disable=SC2064
-    trap "rm -f '$batch'" RETURN
+    trap "rm -f '$batch' '$batch.skip' '$batch.send'" RETURN
     tail -c "+$((offset + 1))" "$file" | head -c "$MAX_BYTES" > "$batch"
     size=$(wc -c < "$batch")
     if [ "$size" -eq 0 ]; then
@@ -51,12 +55,21 @@ send_batch() {
         return 0
     fi
     truncate -s "$size" "$batch"
-    curl --silent --show-error --fail --max-time 30 \
-        --config "$CONF_DIR/report.curl" \
-        --header 'Content-Type: application/x-ndjson' \
-        --data-binary "@$batch" \
-        --output /dev/null \
-        "$REPORT_URL" >&2 || return 1
+    send=$batch
+    if [ -s "$SKIP" ]; then
+        # nginx escapes quotes inside values, so only the client field can match
+        awk '{ print "\"client\":\"" $1 "\"," }' "$SKIP" > "$batch.skip"
+        grep -v -F -f "$batch.skip" "$batch" > "$batch.send" || true
+        send=$batch.send
+    fi
+    if [ -s "$send" ]; then
+        curl --silent --show-error --fail --max-time 30 \
+            --config "$CONF_DIR/report.curl" \
+            --header 'Content-Type: application/x-ndjson' \
+            --data-binary "@$send" \
+            --output /dev/null \
+            "$REPORT_URL" >&2 || return 1
+    fi
     echo "$size"
 }
 
@@ -64,11 +77,16 @@ send_batch() {
 inode=$(stat -c %i "$LOG")
 
 if [ "$inode" != "$state_inode" ]; then
-    # Rotated: drain the rest of the old file (delaycompress keeps it as .1)
-    if [ "$state_inode" != 0 ] && [ -e "$LOG.1" ] \
-            && [ "$(stat -c %i "$LOG.1")" = "$state_inode" ]; then
+    # Rotated: drain the rest of the old file. delaycompress keeps it readable
+    # for a day, under a name that depends on logrotate (.1, or a date).
+    rotated=
+    if [ "$state_inode" != 0 ]; then
+        rotated=$(find "$(dirname "$LOG")" -maxdepth 1 -type f \
+            -name "$(basename "$LOG")?*" -inum "$state_inode" 2>/dev/null | head -n 1)
+    fi
+    if [ -n "$rotated" ]; then
         while :; do
-            sent=$(send_batch "$LOG.1" "$state_offset")
+            sent=$(send_batch "$rotated" "$state_offset")
             [ "$sent" -gt 0 ] || break
             state_offset=$((state_offset + sent))
             save_state "$state_inode" "$state_offset"
